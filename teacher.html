@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>先生専用 授業管理</title>
+<style>
+:root{font-family:system-ui,"Yu Gothic",Meiryo,sans-serif;color:#20332f;background:#f2f6f4;line-height:1.55;--green:#16724f;--red:#a33e42;--line:#d8e4de}*{box-sizing:border-box}body{margin:0}header{background:#173f35;color:white;padding:24px 5vw}header .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}h1{font-size:clamp(24px,4vw,34px);margin:0}header p{margin:3px 0 0;color:#cde4d9}main,.wrap{max-width:1080px;margin:auto}main{padding:24px 20px 50px}.panel,.app{background:white;border:1px solid var(--line);border-radius:17px;padding:24px;box-shadow:0 4px 18px #173f3508}.panel{margin-bottom:18px}h2{margin:0 0 12px;font-size:21px}.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.between{justify-content:space-between}.muted{color:#667b73;font-size:14px}button,select{font:inherit;border:1px solid #bacfc3;border-radius:10px;padding:13px 16px;background:white;color:#234139;font-weight:700;cursor:pointer;min-height:48px}button:disabled,select:disabled{opacity:.46;cursor:not-allowed}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #3085c2;outline-offset:3px}.start{background:#16724f;color:white;border-color:#16724f}.end{background:#a33e42;color:white;border-color:#a33e42}.all{flex:1;min-width:155px;font-size:19px;padding:17px}.app-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.app{display:flex;flex-direction:column;gap:14px;padding:19px}.app h2{font-size:20px;margin:0}.app .row button{flex:1;white-space:nowrap}.app a{color:#285d54;font-size:14px}.tag{border-radius:100px;display:inline-flex;align-items:center;padding:5px 12px;background:#edf0ee;font-size:14px;font-weight:700}.tag.open{background:#dff4e5;color:#14663e}.tag.closed{background:#f6e5e5;color:#8c353a}.tag.unknown{background:#f8efd5;color:#806219}.time{font-variant-numeric:tabular-nums;font-weight:700;min-height:24px}.note{border-left:4px solid #16724f;padding:10px 15px;background:#edf5ef;border-radius:5px;margin:18px 0}.note.error{border-color:#a33e42;background:#fcece9}.login{background:white;color:#173f35}.status{font-weight:700}.small{font-size:13px;color:#667b73}footer{margin-top:20px}a{color:#176b5b}[hidden]{display:none!important}@media(max-width:760px){.app-grid{grid-template-columns:1fr}.panel{padding:18px}.app{padding:18px}.all{font-size:17px}main{padding:18px 13px}} 
+</style></head><body>
+<header><div class="wrap"><div><h1>授業管理ダッシュボード</h1><p>先生専用 · 3つの学習アプリ</p></div><div class="row"><span id="account">ログイン確認中</span><button id="login" class="login" disabled>学校Googleアカウントでログイン</button><button id="logout" hidden>ログアウト</button></div></div></header>
+<main><section id="local" class="panel" hidden><h2>ブラウザの公開版で操作してください</h2><p>スマートフォン・パソコンから同じダッシュボードを利用できます。</p><a href="https://mizukosi-spec.github.io/kanji-island/teacher.html">先生専用ダッシュボードを開く</a></section>
+<section id="controls" class="panel"><div class="row between"><h2>一括操作</h2><span id="connection" class="tag unknown" role="status">接続確認中</span></div><div class="row" style="margin:8px 0 18px"><label for="duration">授業時間</label><select id="duration" disabled><option value="5">5分</option><option value="10">10分</option><option value="15">15分</option><option value="20">20分</option><option value="30">30分</option><option value="45" selected>45分</option><option value="60">60分</option><option value="90">90分</option><option value="120">120分</option></select><span class="muted">時間になったら自動で終了します。</span></div><div class="row"><button class="start all" data-act="open" data-app="all" disabled>すべて授業開始</button><button class="end all" data-act="close" data-app="all" disabled>すべて授業終了</button></div><div id="notice" class="note" role="status" aria-live="polite">学校用Googleアカウントでログインしてください。</div></section>
+<section class="app-grid" id="apps" aria-label="学習アプリ"></section>
+<footer class="small">児童の学習記録は各端末に保存されます。このダッシュボードは授業の利用許可だけを管理します。通信が切れた端末は利用許可を再確認できるまで停止します。児童の画面が切り替わったことを示す端末別の確認機能はありません。</footer></main>
+<script>
+'use strict';
+const CONFIG={"apiKey":"AIzaSyApyxQqH1sk3MSmSDTD8hlhataN70fMAQg","authDomain":"nanzan-learning-classroom.firebaseapp.com","databaseURL":"https://nanzan-learning-classroom-default-rtdb.asia-southeast1.firebasedatabase.app","projectId":"nanzan-learning-classroom","storageBucket":"nanzan-learning-classroom.firebasestorage.app","messagingSenderId":"70841657189","appId":"1:70841657189:web:2c867202c42ed0a729a38c"};
+const APPS=[['kanji-island','かんじワールド'],['aichi-adventure','あいち冒険記'],['shakai-tanken-lab','社会科たんけんラボ']];
+const $=id=>document.getElementById(id);
+let state={},teacher=false,online=false,busy=false,offset=0,offsetReady=false,lastRead=0,auth=null,authSDK=null,db=null,D=null;
+const sdk='https://www.gstatic.com/firebasejs/13.5.1/';
+const url=CONFIG.databaseURL+'/classrooms.json';
+for(const [id,name] of APPS){
+ const card=document.createElement('article');card.className='app';
+ card.innerHTML='<h2>'+name+'</h2><div><span id="tag-'+id+'" class="tag unknown">確認中</span></div><div id="time-'+id+'" class="time">―</div><div class="row"><button data-app="'+id+'" data-act="open" class="start" disabled>授業開始</button><button data-app="'+id+'" data-act="close" class="end" disabled>授業終了</button></div><a href="https://mizukosi-spec.github.io/'+id+'/" target="_blank" rel="noopener noreferrer">児童用ページを確認 ↗</a>'; $('apps').append(card);
+}
+function notice(message,error=false){$('notice').textContent=message;$('notice').classList.toggle('error',error)}
+function valid(x){return x&&x.schema===1&&typeof x.enabled==='boolean'&&Number.isSafeInteger(x.updatedAt)&&Number.isSafeInteger(x.expiresAt)&&(x.enabled?x.expiresAt>x.updatedAt&&x.expiresAt-x.updatedAt<=7200000:x.expiresAt===0)}
+function render(){
+ const fresh=Date.now()-lastRead<15000,ready=teacher&&online&&offsetReady&&fresh&&!busy;
+ $('connection').textContent=online&&fresh?'Firebase 接続中':'接続確認中・未接続';
+ $('connection').className='tag '+(online&&fresh?'open':'unknown');
+ $('duration').disabled=!ready;
+ for(const b of document.querySelectorAll('[data-act]'))b.disabled=!ready;
+ for(const [id] of APPS){
+  const x=state[id], tag=$('tag-'+id), t=$('time-'+id),now=Date.now()+offset;
+  if(!fresh||!valid(x)){tag.textContent='未確認';tag.className='tag unknown';t.textContent='―';continue}
+  const open=x.enabled&&x.expiresAt>now;tag.textContent=open?'授業中':'授業終了';tag.className='tag '+(open?'open':'closed');
+  t.textContent=open?new Date(x.expiresAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+' まで':'児童の利用は停止';
+ }
+}
+async function fetchState(){
+ const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),5500);
+ try{
+  const r=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);
+  const next=await r.json();state=next&&typeof next==='object'?next:{};lastRead=Date.now();render();return state;
+ }finally{clearTimeout(t)}
+}
+async function read(){try{await fetchState()}catch{lastRead=0;render()}}
+async function checkTeacher(user){
+ if(!user?.emailVerified||!user.email||!user.providerData.some(p=>p.providerId==='google.com'))return false;
+ const token=await user.getIdToken();
+ const c=new AbortController(),t=setTimeout(()=>c.abort(),6500);
+ try{
+  const r=await fetch(CONFIG.databaseURL+'/teacherAccess.json?auth='+encodeURIComponent(token),{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:c.signal});
+  return r.ok;
+ }finally{clearTimeout(t)}
+}
+async function setup(){
+ if(location.protocol==='file:'){$('local').hidden=false;$('controls').hidden=true;$('apps').hidden=true;$('account').textContent='公開版を開いてください';$('login').hidden=true;return}
+ try{
+  const [A,U,Database]=await Promise.all([import(sdk+'firebase-app.js'),import(sdk+'firebase-auth.js'),import(sdk+'firebase-database.js')]); authSDK=U;D=Database;
+  const app=A.initializeApp(CONFIG);auth=U.getAuth(app);await U.setPersistence(auth,U.browserSessionPersistence);db=D.getDatabase(app);
+  D.onValue(D.ref(db,'.info/connected'),s=>{online=s.val()===true;render();if(online)read()});
+  D.onValue(D.ref(db,'.info/serverTimeOffset'),s=>{const n=s.val();if(Number.isFinite(n)){offset=n;offsetReady=true;render()}});
+  D.onValue(D.ref(db,'classrooms'),()=>read(),()=>{lastRead=0;render()});
+  U.onAuthStateChanged(auth,async user=>{
+   teacher=false;render();$('login').hidden=!!user;$('logout').hidden=!user;$('login').disabled=false;
+   if(!user){$('account').textContent='未ログイン';notice('学校用Googleアカウントでログインしてください。');return}
+   try{teacher=await checkTeacher(user)}catch{teacher=false}
+   if(teacher){$('account').textContent='先生としてログイン中';notice('授業時間を選び、開始・終了ボタンを操作してください。');read()}
+   else{$('account').textContent='権限がありません';notice('登録された先生の学校用Googleアカウントでログインしてください。',true)}
+   render();
+  });
+  $('login').onclick=async()=>{try{$('login').disabled=true;const p=new U.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});await U.signInWithPopup(auth,p)}catch(e){notice('ログインできませんでした。学校アカウント・ポップアップの設定を確認してください。('+String(e.code||'認証エラー')+')',true)}finally{$('login').disabled=false}};
+  $('logout').onclick=async()=>{try{await U.signOut(auth)}catch{notice('ログアウトに失敗しました。',true)}};
+  await read();setInterval(read,5000);setInterval(render,1000);
+ }catch(e){$('account').textContent='接続エラー';notice('Firebaseに接続できません。ネットワークを確認してページを再読み込みしてください。',true)}
+}
+async function change(target,enabled){
+ if(!teacher||!online||!offsetReady||busy||Date.now()-lastRead>=15000||!auth?.currentUser)return;
+ const ids=target==='all'?APPS.map(x=>x[0]):[target];if(ids.some(id=>!APPS.some(x=>x[0]===id)))return;
+ const minutes=Number($('duration').value);if(![5,10,15,20,30,45,60,90,120].includes(minutes))return;
+ busy=true;render();notice('Firebaseに反映しています…');
+ try{
+  const current=auth.currentUser;if(!await checkTeacher(current))throw Error('権限がありません');
+  const expires=enabled?Math.floor(Date.now()+offset)+minutes*60000-3000:0;
+  const patch=Object.fromEntries(ids.map(id=>[id,{schema:1,enabled,updatedAt:{'.sv':'timestamp'},expiresAt:expires}]));
+  const previous=Object.fromEntries(ids.map(id=>[id,state[id]?.updatedAt??-1]));
+  const token=await current.getIdToken();
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),8500);
+  let r;try{r=await fetch(url+'?auth='+encodeURIComponent(token),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal})}finally{clearTimeout(timer)}
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const confirmed=await fetchState();
+  if(!ids.every(id=>valid(confirmed[id])&&confirmed[id].enabled===enabled&&confirmed[id].expiresAt===expires&&confirmed[id].updatedAt>previous[id]))throw Error('状態未確認');
+  notice((target==='all'?'3つのアプリ':APPS.find(x=>x[0]===target)[1])+'の授業'+(enabled?'開始':'終了')+'をFirebase上で確認しました。');
+ }catch(e){await read();notice('操作結果を確認できませんでした。表示された現在の状態を確認して、必要な場合だけ再操作してください。',true)}
+ finally{busy=false;render()}
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)change(b.dataset.app,b.dataset.act==='open')});
+setup();
+</script></body></html>
