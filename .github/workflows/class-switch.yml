@@ -1,0 +1,75 @@
+name: 授業開始・授業終了
+run-name: 授業スイッチ — ${{ inputs.mode }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 授業の開始・終了
+        required: true
+        type: choice
+        default: close
+        options:
+          - open
+          - close
+      minutes:
+        description: 授業時間（開始時のみ・分）
+        required: true
+        type: choice
+        default: '45'
+        options:
+          - '30'
+          - '45'
+          - '60'
+          - '90'
+          - '120'
+
+permissions:
+  contents: write
+concurrency:
+  group: kanji-island-class-switch
+  cancel-in-progress: false
+
+jobs:
+  switch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 授業状態の更新
+        env:
+          CLASS_MODE: ${{ inputs.mode }}
+          CLASS_MINUTES: ${{ inputs.minutes }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from datetime import datetime, timedelta, timezone
+          mode = os.environ['CLASS_MODE']
+          minutes = int(os.environ['CLASS_MINUTES'])
+          assert mode in ('open', 'close')
+          assert minutes in (30, 45, 60, 90, 120)
+          now = datetime.now(timezone.utc).replace(microsecond=0)
+          iso = lambda t: t.isoformat().replace('+00:00', 'Z')
+          status = {'schema': 1, 'open': mode == 'open',
+                    'updatedAt': iso(now),
+                    'expiresAt': iso(now + timedelta(minutes=minutes)) if mode == 'open' else None}
+          with open('class-status.json', 'w', encoding='utf-8') as f:
+              json.dump(status, f, ensure_ascii=False, indent=2)
+              f.write('\n')
+          print(json.dumps(status))
+          PY
+      - name: 状態ファイルだけを公開
+        env:
+          CLASS_MODE: ${{ inputs.mode }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- class-status.json
+          if git diff --cached --quiet; then
+            echo "Already in requested state."
+            exit 0
+          fi
+          git commit -m "Class switch: ${CLASS_MODE}"
+          git push origin HEAD:main
