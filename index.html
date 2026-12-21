@@ -218,12 +218,12 @@
   <p id="classGateMessage" role="status" aria-live="polite">先生が授業を始めるまで待ってね。</p>
   <p class="sub">これまでの学習記録や島の住民・施設は、そのまま残るよ。</p>
   <button class="big-btn" id="classGateRetry" onclick="refreshClassGate()">授業開始を確認する</button>
-  <p class="mini">約15秒ごとに自動で確認します。</p>
-  <small>Ver. 1.7 授業スイッチ版</small>
+  <p class="mini">約5秒ごとに自動で確認します。</p>
+  <small>Ver. 1.8 高速授業スイッチ版</small>
  </article>
 </section>
 <div class="shell" id="appShell" hidden inert><header class="top"><button class="brand" onclick="homeFromAnywhere()" aria-label="ホームへ"><span class="brand-icon">字</span><span><strong>かんじワールド</strong><small>ことばで、島をそだてよう。</small></span></button><div class="topright"><span id="classLive" class="class-live" role="status"></span><button class="pill" onclick="go('profiles')"><strong id="playerName">プレイヤー1</strong> ▾</button><button class="pill" onclick="go('grades')"><strong id="headerGrade">1年生</strong> ▾</button><button class="update-btn" id="updateButton" onclick="checkAppUpdate()">↻ アップデート</button><button class="tool" onclick="go('settings')">⚙ 保護者</button></div></header>
-<main id="screen" class="screen"></main><footer class="footer"><span>かんじワールド · Ver. 1.7 授業スイッチ版</span><span id="storageStatus">この端末に記録を保存</span></footer></div>
+<main id="screen" class="screen"></main><footer class="footer"><span>かんじワールド · Ver. 1.8 高速授業スイッチ版</span><span id="storageStatus">この端末に記録を保存</span></footer></div>
 <dialog id="updateDialog" class="update-dialog" aria-labelledby="updateTitle"><h2 id="updateTitle">アップデート</h2><p id="updateText" class="sub" role="status"></p><div class="quiz-actions"><button id="updateInstall" class="big-btn" hidden>更新する</button><button class="back" onclick="document.getElementById('updateDialog').close()">とじる</button></div></dialog>
 <script>
 'use strict';
@@ -238,7 +238,7 @@ const PROFILES=['プレイヤー1','プレイヤー2','プレイヤー3','プレ
 const LEVELS=[80,160,200,202,193,191];
 
 const PROFILE_LIMIT=100, SCHOOL_MODE=true;
-const RELEASE_BUILD=107, RELEASE_VERSION='1.7', PUBLIC_APP_URL='https://mizukosi-spec.github.io/kanji-island/';
+const RELEASE_BUILD=108, RELEASE_VERSION='1.8', PUBLIC_APP_URL='https://mizukosi-spec.github.io/kanji-island/';
 function cleanPlayerName(value){return typeof value==='string'?value.trim().normalize('NFC'):''}
 function validPlayerName(value){return typeof value==='string'&&value===cleanPlayerName(value)&&Array.from(value).length>=1&&Array.from(value).length<=24&&!/[\p{Cc}\p{Cf}]/u.test(value)}
 function nameKey(value){return cleanPlayerName(value).normalize('NFKC').toLocaleLowerCase('ja')}
@@ -249,17 +249,20 @@ function selectableProfiles(){return state.profiles.map((_,i)=>i).filter(isSelec
 function hasNameConflict(name,except=-1){return selectableProfiles().some(i=>i!==except&&nameKey(profileName(i))===nameKey(name))}
 
 const CLASS_STATUS_URL='https://raw.githubusercontent.com/mizukosi-spec/kanji-island/main/class-status.json';
-const CLASS_POLL_MS=15000, CLASS_MAX_STALE=25000;
+const CLASS_POLL_MS=5000, CLASS_MAX_STALE=15000;
 let classOpen=false, classStarted=false, classBusy=false, classExpires=0, classVerifiedAt=0, classExpiryTimer=null;
-let classLockReason='checking',classRequestId=0;
+let classLockReason='checking',classRequestId=0,classRevision=0;
+const CLASS_REVISION_KEY='kanji-world-class-status-seen-v1';
+try{classRevision=Number(localStorage.getItem(CLASS_REVISION_KEY))||0}catch{}
+function rememberClassRevision(n){classRevision=Math.max(classRevision,n);try{localStorage.setItem(CLASS_REVISION_KEY,String(classRevision))}catch{}}
 function parseClassStatus(value,now=Date.now()){
  if(!value||value.schema!==1||typeof value.open!=='boolean'||typeof value.updatedAt!=='string')return null;
  const updated=Date.parse(value.updatedAt);
  if(!Number.isFinite(updated)||updated>now+300000)return null;
- if(!value.open)return value.expiresAt===null?{open:false,expires:0}:null;
+ if(!value.open)return value.expiresAt===null?{open:false,expires:0,updated}:null;
  const expires=Date.parse(value.expiresAt);
  if(typeof value.expiresAt!=='string'||!Number.isFinite(expires)||expires<=updated||expires-updated>120*60000)return null;
- return {open:expires>now,expires};
+ return {open:expires>now,expires,updated};
 }
 function classCanLearn(){
  return classOpen&&Date.now()<classExpires&&Date.now()-classVerifiedAt<CLASS_MAX_STALE;
@@ -312,7 +315,8 @@ async function refreshClassGate(suspend=false){
   if(!response.ok)throw Error('HTTP '+response.status);
   const info=parseClassStatus(await response.json());
   if(id!==classRequestId)return;
-  if(!info)throw Error('bad class state');
+  if(!info||info.updated<classRevision)throw Error('bad or stale class state');
+  rememberClassRevision(info.updated);
   if(info.open)unlockClass(info.expires);
   else lockClass(info.expires?'expired':'closed');
  }catch(e){if(id===classRequestId)lockClass('network')}
