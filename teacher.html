@@ -5,6 +5,7 @@
 </style></head><body>
 <header><div class="wrap"><div><h1>授業管理ダッシュボード</h1><p>先生専用 · 5つの学習アプリ</p></div><div class="row"><span id="account">ログイン確認中</span><button id="login" class="login" disabled>学校Googleアカウントでログイン</button><button id="logout" hidden>ログアウト</button></div></div></header>
 <main><section id="local" class="panel" hidden><h2>ブラウザの公開版で操作してください</h2><p>スマートフォン・パソコンから同じダッシュボードを利用できます。</p><a href="https://mizukosi-spec.github.io/kanji-island/teacher.html">先生専用ダッシュボードを開く</a></section>
+<section id="holidayPanel" class="panel"><div class="row between"><h2>長期休暇モード</h2><span id="holidayStatus" class="tag unknown">確認中</span></div><p class="muted">学校版ポータルと5つの学校用アプリを、休暇のお知らせ画面へ切り替えます。家庭版は変更されません。</p><div class="row"><button id="holidayOn" class="end all" disabled>長期休暇モード ON</button><button id="holidayOff" class="start all" disabled>通常モードに戻す</button></div><p id="holidayNote" class="small" role="status">休暇表示中は授業開始できません。</p><a href="https://mizukosi-spec.github.io/nanzan-learning-school/holiday.html" target="_blank" rel="noopener">休暇のお知らせ画面</a></section>
 <section id="controls" class="panel"><div class="row between"><h2>一括操作</h2><span id="connection" class="tag unknown" role="status">接続確認中</span></div><div class="row" style="margin:8px 0 18px"><label for="duration">授業時間</label><select id="duration" disabled><option value="5">5分</option><option value="10">10分</option><option value="15">15分</option><option value="20">20分</option><option value="30">30分</option><option value="45" selected>45分</option><option value="60">60分</option><option value="90">90分</option><option value="120">120分</option></select><span class="muted">時間になったら自動で終了します。</span></div><div class="row"><button class="start all" data-act="open" data-app="all" disabled>すべて授業開始</button><button class="end all" data-act="close" data-app="all" disabled>すべて授業終了</button></div><div id="notice" class="note" role="status" aria-live="polite">学校用Googleアカウントでログインしてください。</div></section>
 <section class="app-grid" id="apps" aria-label="学習アプリ"></section>
 <footer class="small">児童の学習記録は各端末に保存されます。このダッシュボードは授業の利用許可だけを管理します。通信が切れた端末は利用許可を再確認できるまで停止します。児童の画面が切り替わったことを示す端末別の確認機能はありません。</footer></main>
@@ -13,9 +14,10 @@
 const CONFIG={"apiKey":"AIzaSyApyxQqH1sk3MSmSDTD8hlhataN70fMAQg","authDomain":"nanzan-learning-classroom.firebaseapp.com","databaseURL":"https://nanzan-learning-classroom-default-rtdb.asia-southeast1.firebasedatabase.app","projectId":"nanzan-learning-classroom","storageBucket":"nanzan-learning-classroom.firebasestorage.app","messagingSenderId":"70841657189","appId":"1:70841657189:web:2c867202c42ed0a729a38c"};
 const APPS=[['kanji-island','かんじワールド'],['aichi-adventure','あいち冒険記'],['shakai-tanken-lab','社会科たんけんラボ'],['aichi-suuji-mori','南山 すうじの森'],['kotoba-no-hougyoku','ことばの宝玉']];
 const $=id=>document.getElementById(id);
-let state={},teacher=false,online=false,busy=false,offset=0,offsetReady=false,lastRead=0,auth=null,authSDK=null,db=null,D=null;
+let holidayState=null, state={},teacher=false,online=false,busy=false,offset=0,offsetReady=false,lastRead=0,auth=null,authSDK=null,db=null,D=null;
 const sdk='https://www.gstatic.com/firebasejs/13.5.1/';
-const url=CONFIG.databaseURL+'/classrooms.json';
+const url=CONFIG.databaseURL+'/classrooms.json', holidayURL=CONFIG.databaseURL+'/schoolHoliday.json';
+function validHoliday(s){return s&&s.schema===1&&typeof s.active==='boolean'&&Number.isSafeInteger(s.updatedAt)&&s.updatedAt>=0}
 for(const [id,name] of APPS){
  const card=document.createElement('article');card.className='app';
  card.innerHTML='<h2>'+name+'</h2><div><span id="tag-'+id+'" class="tag unknown">確認中</span></div><div id="time-'+id+'" class="time">―</div><div class="row"><button data-app="'+id+'" data-act="open" class="start" disabled>授業開始</button><button data-app="'+id+'" data-act="close" class="end" disabled>授業終了</button></div><a href="https://mizukosi-spec.github.io/'+id+'/" target="_blank" rel="noopener noreferrer">児童用ページを確認 ↗</a>'; $('apps').append(card);
@@ -26,10 +28,17 @@ function render(){
  const fresh=Date.now()-lastRead<15000,ready=teacher&&online&&offsetReady&&fresh&&!busy;
  $('connection').textContent=online&&fresh?'Firebase 接続中':'接続確認中・未接続';
  $('connection').className='tag '+(online&&fresh?'open':'unknown');
- $('duration').disabled=!ready;
- for(const b of document.querySelectorAll('[data-act]'))b.disabled=!ready;
+ const known=fresh&&validHoliday(holidayState), holiday=known&&holidayState.active;
+ $('holidayStatus').textContent=!known?'未確認':holiday?'長期休暇中':'通常モード';
+ $('holidayStatus').className='tag '+(!known?'unknown':holiday?'closed':'open');
+ $('holidayOn').disabled=!ready||!known||holiday;
+ $('holidayOff').disabled=!ready||!known||!holiday;
+ $('holidayNote').textContent=holiday?'学校版の授業開始を停止しています。通常モードに戻してから授業開始してください。':'長期休暇モードにすると全授業を終了します。';
+ $('duration').disabled=!ready||!known||holiday;
+ for(const b of document.querySelectorAll('[data-act]'))b.disabled=!ready||!known||holiday;
  for(const [id] of APPS){
   const x=state[id], tag=$('tag-'+id), t=$('time-'+id),now=Date.now()+offset;
+  if(holiday){tag.textContent='長期休暇中';tag.className='tag closed';t.textContent='休暇のお知らせを表示';continue}
   if(!fresh||!valid(x)){tag.textContent='未確認';tag.className='tag unknown';t.textContent='―';continue}
   const open=x.enabled&&x.expiresAt>now;tag.textContent=open?'授業中':'授業終了';tag.className='tag '+(open?'open':'closed');
   t.textContent=open?new Date(x.expiresAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+' まで':'児童の利用は停止';
@@ -38,8 +47,12 @@ function render(){
 async function fetchState(){
  const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),5500);
  try{
-  const r=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);
-  const next=await r.json();state=next&&typeof next==='object'?next:{};lastRead=Date.now();render();return state;
+  const opts={cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal};
+  const [r,h]=await Promise.all([fetch(url,opts),fetch(holidayURL,opts)]);
+  if(!r.ok||!h.ok)throw Error('状態取得エラー');
+  const [next,hs]=await Promise.all([r.json(),h.json()]);if(!validHoliday(hs))throw Error('休暇状態未確認');
+  if(holidayState&&hs.updatedAt<holidayState.updatedAt)throw Error('休暇状態が古い');
+  state=next&&typeof next==='object'?next:{};holidayState=hs;lastRead=Date.now();render();return state;
  }finally{clearTimeout(t)}
 }
 async function read(){try{await fetchState()}catch{lastRead=0;render()}}
@@ -53,13 +66,14 @@ async function checkTeacher(user){
  }finally{clearTimeout(t)}
 }
 async function setup(){
- if(location.protocol==='file:'){$('local').hidden=false;$('controls').hidden=true;$('apps').hidden=true;$('account').textContent='公開版を開いてください';$('login').hidden=true;return}
+ if(location.protocol==='file:'){$('local').hidden=false;$('controls').hidden=true;$('holidayPanel').hidden=true;$('apps').hidden=true;$('account').textContent='公開版を開いてください';$('login').hidden=true;return}
  try{
   const [A,U,Database]=await Promise.all([import(sdk+'firebase-app.js'),import(sdk+'firebase-auth.js'),import(sdk+'firebase-database.js')]); authSDK=U;D=Database;
   const app=A.initializeApp(CONFIG);auth=U.getAuth(app);await U.setPersistence(auth,U.browserSessionPersistence);db=D.getDatabase(app);
   D.onValue(D.ref(db,'.info/connected'),s=>{online=s.val()===true;render();if(online)read()});
   D.onValue(D.ref(db,'.info/serverTimeOffset'),s=>{const n=s.val();if(Number.isFinite(n)){offset=n;offsetReady=true;render()}});
   D.onValue(D.ref(db,'classrooms'),()=>read(),()=>{lastRead=0;render()});
+  D.onValue(D.ref(db,'schoolHoliday'),()=>read(),()=>{lastRead=0;render()});
   U.onAuthStateChanged(auth,async user=>{
    teacher=false;render();$('login').hidden=!!user;$('logout').hidden=!user;$('login').disabled=false;
    if(!user){$('account').textContent='未ログイン';notice('学校用Googleアカウントでログインしてください。');return}
@@ -74,7 +88,7 @@ async function setup(){
  }catch(e){$('account').textContent='接続エラー';notice('Firebaseに接続できません。ネットワークを確認してページを再読み込みしてください。',true)}
 }
 async function change(target,enabled){
- if(!teacher||!online||!offsetReady||busy||Date.now()-lastRead>=15000||!auth?.currentUser)return;
+ if(!teacher||!online||!offsetReady||busy||Date.now()-lastRead>=15000||!auth?.currentUser||!validHoliday(holidayState)||holidayState.active)return;
  const ids=target==='all'?APPS.map(x=>x[0]):[target];if(ids.some(id=>!APPS.some(x=>x[0]===id)))return;
  const minutes=Number($('duration').value);if(![5,10,15,20,30,45,60,90,120].includes(minutes))return;
  busy=true;render();notice('Firebaseに反映しています…');
@@ -93,6 +107,26 @@ async function change(target,enabled){
  }catch(e){await read();notice('操作結果を確認できませんでした。表示された現在の状態を確認して、必要な場合だけ再操作してください。',true)}
  finally{busy=false;render()}
 }
+async function changeHoliday(active){
+ if(!teacher||!online||!offsetReady||busy||Date.now()-lastRead>=15000||!auth?.currentUser||!validHoliday(holidayState)||holidayState.active===active)return;
+ if(!confirm(active?'全5アプリの授業を終了し、学校版を休暇表示にします。よろしいですか？':'通常モードへ戻します。授業は終了したままです。よろしいですか？'))return;
+ busy=true;render();notice('休暇設定を反映しています…');
+ try{
+  const current=auth.currentUser;if(!await checkTeacher(current))throw Error('権限がありません');
+  const old=holidayState.updatedAt;
+  const patch={'schoolHoliday':{schema:1,active,updatedAt:{'.sv':'timestamp'}}};
+  if(active)for(const [id] of APPS)patch['classrooms/'+id]={schema:1,enabled:false,updatedAt:{'.sv':'timestamp'},expiresAt:0};
+  const token=await current.getIdToken(),ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),8500);
+  let r;try{r=await fetch(CONFIG.databaseURL+'/.json?auth='+encodeURIComponent(token),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal})}finally{clearTimeout(timer)}
+  if(!r.ok)throw Error('HTTP '+r.status);
+  await fetchState();
+  if(holidayState.active!==active||holidayState.updatedAt<=old||(active&&!APPS.every(([id])=>valid(state[id])&&!state[id].enabled)))throw Error('状態未確認');
+  notice(active?'長期休暇モードを開始しました。全5アプリの授業を終了しました。':'通常モードに戻しました。授業開始は個別に操作してください。');
+ }catch(e){await read();notice('休暇設定の変更を確認できませんでした。現在の状態を確認してから再操作してください。',true)}
+ finally{busy=false;render()}
+}
+$('holidayOn').onclick=()=>changeHoliday(true);
+$('holidayOff').onclick=()=>changeHoliday(false);
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)change(b.dataset.app,b.dataset.act==='open')});
 setup();
 </script></body></html>
